@@ -233,6 +233,21 @@ app.post("/jobs", async (req, res) => {
   }
 });
 
+// GET all available jobs
+app.get("/jobs", async (req, res) => {
+  try {
+    const jobs = await jobsCollection
+      .find({ status: "open" })
+      .sort({ createdAt: -1 })
+      .toArray();
+
+    res.send(jobs);
+  } catch (error) {
+    res.status(500).send({ error: error.message });
+  }
+});
+
+
 // ================= SERVER =================
 app.listen(port, () => {
   console.log(`🚀 Server running on port ${port}`);
