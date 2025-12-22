@@ -1,17 +1,18 @@
+// ================= SERVER SETUP =================
 const express = require("express");
 const cors = require("cors");
+const jwt = require("jsonwebtoken");
 const { MongoClient, ServerApiVersion } = require("mongodb");
 require("dotenv").config();
 
-const port = process.env.PORT || 3000;
 const app = express();
+const port = process.env.PORT || 3000;
 
-
-//  MIDDLEWARE 
+// ================= MIDDLEWARE =================
 app.use(cors());
 app.use(express.json());
 
-//  MONGODB 
+// ================= MONGODB CONNECTION =================
 const uri = `mongodb+srv://${process.env.DB_USER}:${process.env.DB_PASS}@cluster0.g6i8ta9.mongodb.net/?appName=Cluster0`;
 
 const client = new MongoClient(uri, {
@@ -23,47 +24,93 @@ const client = new MongoClient(uri, {
 });
 
 let usersCollection;
+let jobsCollection;
 
-async function run() {
+async function connectDB() {
   try {
     await client.connect();
     const db = client.db("workersDB");
     usersCollection = db.collection("users");
     jobsCollection = db.collection("jobs");
-    console.log(" MongoDB Connected");
-  } catch (error) {
-    console.error(" MongoDB Error:", error);
+    console.log("✅ MongoDB Connected");
+  } catch (err) {
+    console.error("❌ MongoDB Connection Error:", err);
+    process.exit(1);
   }
 }
-run();
+connectDB();
 
-//  ROOT 
+// ================= HELPERS =================
+// Generate JWT token
+const generateToken = (user) => {
+  return jwt.sign(
+    { uid: user.uid, role: user.role || "" }, // include role to reduce DB queries
+    process.env.JWT_SECRET,
+    { expiresIn: "7d" }
+  );
+};
+
+// Verify JWT token middleware
+const verifyToken = (req, res, next) => {
+  const authHeader = req.headers.authorization;
+  if (!authHeader || !authHeader.startsWith("Bearer ")) {
+    return res.status(401).send({ message: "Unauthorized" });
+  }
+
+  const token = authHeader.split(" ")[1];
+  jwt.verify(token, process.env.JWT_SECRET, (err, decoded) => {
+    if (err) return res.status(403).send({ message: "Forbidden" });
+    req.user = decoded; // uid + role
+    next();
+  });
+};
+
+// Verify admin middleware
+const verifyAdmin = (req, res, next) => {
+  if (req.user.role !== "admin") {
+    return res.status(403).send({ message: "Admin access only" });
+  }
+  next();
+};
+
+// ================= ROOT =================
 app.get("/", (req, res) => {
-  res.send(" Workers Server Running");
+  res.send("🚀 Workers Server Running");
 });
 
+// ================= JWT ROUTE =================
+app.post("/jwt", async (req, res) => {
+  try {
+    const user = req.body; // { uid }
+    if (!user?.uid) return res.status(400).send({ message: "Invalid user" });
 
-// Save user after Firebase registration
+    // fetch user from DB to get role
+    const dbUser = await usersCollection.findOne({ uid: user.uid });
+    if (!dbUser) return res.status(404).send({ message: "User not found" });
+
+    const token = generateToken(dbUser);
+    res.send({ token });
+  } catch (err) {
+    console.error(err);
+    res.status(500).send({ error: err.message });
+  }
+});
+
+// ================= USERS =================
+// Create user
 app.post("/users", async (req, res) => {
   try {
     const { uid, name, email, photoURL } = req.body;
-
-    if (!uid || !email) {
-      return res.status(400).send({ message: "Invalid user data" });
-    }
+    if (!uid || !email) return res.status(400).send({ message: "Invalid user data" });
 
     const exists = await usersCollection.findOne({ uid });
-    if (exists) {
-      return res.send({ message: "User already exists" });
-    }
+    if (exists) return res.send({ message: "User already exists" });
 
     const newUser = {
       uid,
       name: name || "",
       email,
       photoURL: photoURL || "",
-
-      // profile info
       phone: "",
       dateOfBirth: "",
       division: "",
@@ -71,32 +118,81 @@ app.post("/users", async (req, res) => {
       thana: "",
       village: "",
       postCode: "",
-
-      // role system
-      role: "", // worker | client | both
+      role: "", // worker | client | both | admin
       profileCompleted: false,
-
       createdAt: new Date(),
     };
 
     const result = await usersCollection.insertOne(newUser);
     res.send(result);
-  } catch (error) {
-    res.status(500).send({ error: error.message });
+  } catch (err) {
+    console.error(err);
+    res.status(500).send({ error: err.message });
   }
 });
 
-// Worker Profile Update
-app.patch("/users/profile/:uid", async (req, res) => {
+// Get current user profile
+app.get("/users/:uid", verifyToken, async (req, res) => {
   try {
-    const {
-      category,
-      skills,
-      experience,
-      rate,
-      availability,
-    } = req.body;
+     console.log("TOKEN UID:", req.user.uid);
+    console.log("PARAM UID:", req.params.uid);
+    console.log("ROLE:", req.user.role);
 
+    if (req.user.uid !== req.params.uid && req.user.role !== "admin") {
+      return res.status(403).send({ message: "Forbidden" });
+    }
+    const user = await usersCollection.findOne({ uid: req.params.uid });
+    res.send(user);
+  } catch (err) {
+    console.error(err);
+    res.status(500).send({ error: err.message });
+  }
+});
+
+// Update user profile (basic info)
+app.patch("/users/:uid", verifyToken, async (req, res) => {
+  try {
+    if (req.user.uid !== req.params.uid && req.user.role !== "admin") {
+      return res.status(403).send({ message: "Forbidden" });
+    }
+
+    const allowedFields = [
+      "name",
+      "phone",
+      "dateOfBirth",
+      "division",
+      "district",
+      "thana",
+      "village",
+      "postCode",
+      "photoURL",
+    ];
+
+    const updateData = {};
+    allowedFields.forEach((field) => {
+      if (req.body[field] !== undefined) updateData[field] = req.body[field];
+    });
+
+    const result = await usersCollection.updateOne(
+      { uid: req.params.uid },
+      { $set: { ...updateData, profileCompleted: true, updatedAt: new Date() } }
+    );
+
+    res.send(result);
+  } catch (err) {
+    console.error(err);
+    res.status(500).send({ error: err.message });
+  }
+});
+
+// Update worker profile (category, skills, etc.)
+app.patch("/users/profile/:uid", verifyToken, async (req, res) => {
+  try {
+    if (req.user.uid !== req.params.uid && req.user.role !== "admin") {
+      return res.status(403).send({ message: "Forbidden" });
+    }
+
+    const { category, skills, experience, rate, availability } = req.body;
     const result = await usersCollection.updateOne(
       { uid: req.params.uid },
       {
@@ -113,73 +209,17 @@ app.patch("/users/profile/:uid", async (req, res) => {
     );
 
     res.send(result);
-  } catch (error) {
-    console.error("Worker Profile Error:", error);
-    res.status(500).send({ error: error.message });
+  } catch (err) {
+    console.error(err);
+    res.status(500).send({ error: err.message });
   }
 });
 
-
-// 🔹 Get single user by UID
-app.get("/users/:uid", async (req, res) => {
-  try {
-    const user = await usersCollection.findOne({ uid: req.params.uid });
-    res.send(user);
-  } catch (error) {
-    res.status(500).send({ error: error.message });
-  }
-});
-
-
-//  profile update (NO file, NO email
-app.patch("/users/:uid", async (req, res) => {
-try {
-const allowedFields = [
-"name",
-"phone",
-"dateOfBirth",
-"division",
-"district",
-"thana",
-"village",
-"postCode",
-"photoURL",
-];
-
-
-const updateData = {};
-allowedFields.forEach((field) => {
-if (req.body[field] !== undefined) {
-updateData[field] = req.body[field];
-}
-});
-
-
-const result = await usersCollection.updateOne(
-{ uid: req.params.uid },
-{
-$set: {
-...updateData,
-profileCompleted: true,
-updatedAt: new Date(),
-},
-}
-);
-
-
-res.send(result);
-} catch (error) {
-console.error("Profile Update Error:", error);
-res.status(500).send({ error: error.message });
-}
-});
-
-// 🔹 Update user role (SelectRole page)
-app.patch("/users/role/:uid", async (req, res) => {
+// Update user role (only admin)
+app.patch("/users/role/:uid", verifyToken, verifyAdmin, async (req, res) => {
   try {
     const { role } = req.body;
-
-    if (!["worker", "client", "both"].includes(role)) {
+    if (!["worker", "client", "both", "admin"].includes(role)) {
       return res.status(400).send({ message: "Invalid role" });
     }
 
@@ -189,66 +229,64 @@ app.patch("/users/role/:uid", async (req, res) => {
     );
 
     res.send(result);
-  } catch (error) {
-    res.status(500).send({ error: error.message });
+  } catch (err) {
+    console.error(err);
+    res.status(500).send({ error: err.message });
   }
 });
 
-// 🔹 Public: Get all workers
+// Get all workers (public)
 app.get("/workers", async (req, res) => {
   try {
     const workers = await usersCollection
-      .find({
-        role: { $in: ["worker", "both"] },
-        profileCompleted: true,
-      })
+      .find({ role: { $in: ["worker", "both"] }, profileCompleted: true })
       .toArray();
-
     res.send(workers);
-  } catch (error) {
-    res.status(500).send({ error: error.message });
+  } catch (err) {
+    console.error(err);
+    res.status(500).send({ error: err.message });
   }
 });
 
-//  POST a new job
-app.post("/jobs", async (req, res) => {
+// ================= JOBS =================
+// Add new job
+app.post("/jobs", verifyToken, async (req, res) => {
   try {
     const job = req.body;
+    if (!job.title || !job.clientId) return res.status(400).send({ message: "Invalid job data" });
 
-    if (!job.title || !job.clientId) {
-      return res.status(400).send({ message: "Invalid job data" });
-    }
-
-    const newJob = {
-      ...job,
-      status: "open", // open | assigned | completed
-      createdAt: new Date(),
-    };
-
+    const newJob = { ...job, status: "open", createdAt: new Date() };
     const result = await jobsCollection.insertOne(newJob);
     res.send(result);
-  } catch (error) {
-    console.error("Job Post Error:", error);
-    res.status(500).send({ error: error.message });
+  } catch (err) {
+    console.error(err);
+    res.status(500).send({ error: err.message });
   }
 });
 
-// GET all available jobs
+// Get all open jobs
 app.get("/jobs", async (req, res) => {
   try {
-    const jobs = await jobsCollection
-      .find({ status: "open" })
-      .sort({ createdAt: -1 })
-      .toArray();
-
+    const jobs = await jobsCollection.find({ status: "open" }).sort({ createdAt: -1 }).toArray();
     res.send(jobs);
-  } catch (error) {
-    res.status(500).send({ error: error.message });
+  } catch (err) {
+    console.error(err);
+    res.status(500).send({ error: err.message });
   }
 });
 
+// ================= ADMIN ONLY =================
+app.get("/admin/users", verifyToken, verifyAdmin, async (req, res) => {
+  try {
+    const users = await usersCollection.find().toArray();
+    res.send(users);
+  } catch (err) {
+    console.error(err);
+    res.status(500).send({ error: err.message });
+  }
+});
 
-// ================= SERVER =================
+// ================= SERVER START =================
 app.listen(port, () => {
-  console.log(`🚀 Server running on port ${port}`);
+  console.log(`🔥 Server running on port ${port}`);
 });
