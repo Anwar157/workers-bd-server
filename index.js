@@ -8,11 +8,11 @@ require("dotenv").config();
 const app = express();
 const port = process.env.PORT || 3000;
 
-// ================= MIDDLEWARE =================
+//  MIDDLEWARE 
 app.use(cors());
 app.use(express.json());
 
-// ================= MONGODB CONNECTION =================
+//  MONGODB CONNECTION 
 const uri = `mongodb+srv://${process.env.DB_USER}:${process.env.DB_PASS}@cluster0.g6i8ta9.mongodb.net/?appName=Cluster0`;
 
 const client = new MongoClient(uri, {
@@ -32,15 +32,15 @@ async function connectDB() {
     const db = client.db("workersDB");
     usersCollection = db.collection("users");
     jobsCollection = db.collection("jobs");
-    console.log("✅ MongoDB Connected");
+    console.log(" MongoDB Connected");
   } catch (err) {
-    console.error("❌ MongoDB Connection Error:", err);
+    console.error(" MongoDB Connection Error:", err);
     process.exit(1);
   }
 }
 connectDB();
 
-// ================= HELPERS =================
+//  HELPERS 
 // Generate JWT token
 const generateToken = (user) => {
   return jwt.sign(
@@ -73,12 +73,12 @@ const verifyAdmin = (req, res, next) => {
   next();
 };
 
-// ================= ROOT =================
+//  ROOT 
 app.get("/", (req, res) => {
-  res.send("🚀 Workers Server Running");
+  res.send(" Workers Server Running");
 });
 
-// ================= JWT ROUTE =================
+//  JWT ROUTE 
 app.post("/jwt", async (req, res) => {
   try {
     const user = req.body; // { uid }
@@ -96,7 +96,7 @@ app.post("/jwt", async (req, res) => {
   }
 });
 
-// ================= USERS =================
+//  USERS 
 // Create user
 app.post("/users", async (req, res) => {
   try {
@@ -248,7 +248,7 @@ app.get("/workers", async (req, res) => {
   }
 });
 
-// ================= JOBS =================
+
 // Add new job
 app.post("/jobs", verifyToken, async (req, res) => {
   try {
@@ -275,7 +275,7 @@ app.get("/jobs", async (req, res) => {
   }
 });
 
-// ================= ADMIN ONLY =================
+//  ADMIN ONLY 
 app.get("/admin/users", verifyToken, verifyAdmin, async (req, res) => {
   try {
     const users = await usersCollection.find().toArray();
@@ -286,7 +286,7 @@ app.get("/admin/users", verifyToken, verifyAdmin, async (req, res) => {
   }
 });
 
-// ================= SERVER START =================
+//  SERVER START 
 app.listen(port, () => {
-  console.log(`🔥 Server running on port ${port}`);
+  console.log(` Server running on port ${port}`);
 });
